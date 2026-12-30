@@ -1,3 +1,4 @@
+// PaymentDao.kt
 package com.teletally.telebirrlitenertest
 
 import androidx.room.Dao
@@ -38,4 +39,13 @@ interface PaymentDao {
 
     @Query("SELECT * FROM payments WHERE sessionId = :sessionId ORDER BY receivedAt DESC")
     fun observeBySession(sessionId: Long): Flow<List<PaymentEntity>>
+
+    @Query("""
+    DELETE FROM payments
+    WHERE receivedAt < :cutoff
+    OR sessionId IN (
+        SELECT id FROM sessions WHERE startedAt < :cutoff
+    )
+""")
+    suspend fun deleteBefore(cutoff: Long)
 }

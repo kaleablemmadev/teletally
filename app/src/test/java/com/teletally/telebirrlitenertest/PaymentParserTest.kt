@@ -2,6 +2,7 @@
 
 package com.teletally.paymentlitenertest
 
+import com.teletally.telebirrlitenertest.PaymentParser
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -30,6 +31,22 @@ class PaymentParserTest {
     @Test fun partialMessageReturnsNull() {
         assertNull(PaymentParser.parse("Telebirr", "You have received ETB 900.00", 0L))
     }
+    @Test
+    fun parsesDetailsSplitAcrossNotificationFields() {
+        val text = "You have received ETB 900.00"
+        val bigText = """
+        You have received ETB 900.00 from Lemma Gebre(2519****3446).
+        Your transaction number is DLC6H6GHG4.
+    """.trimIndent()
+
+        val combinedBody = "$text\n$bigText"
+        val payment = PaymentParser.parse("Telebirr", combinedBody, 1000L)
+
+        assertNotNull(payment)
+        assertEquals(900, payment!!.amount)
+        assertEquals("Lemma Gebre", payment.senderName)
+        assertEquals("DLC6H6GHG4", payment.reference)
+    }
 
     @Test fun badAmountReturnsNull() {
         val text = "You have received ETB abc from X(Y). transaction number is REF123"
@@ -39,5 +56,26 @@ class PaymentParserTest {
     @Test fun commaAmountIsParsed() {
         val text = "You have received ETB 1,200.00 from X(Y). transaction number is REF123"
         assertEquals(1200, PaymentParser.parse("", text, 0L)?.amount)
+    }
+
+    @Test
+    fun decimalAmountIsCurrentlyTruncated() {
+        val text = "You have received ETB 900.50 from X(Y). transaction number is REF123"
+
+        assertEquals(900, PaymentParser.parse("", text, 0L)?.amount)
+    }
+
+    @Test
+    fun missingSenderReturnsNull() {
+        val text = "You have received ETB 900.00 transaction number is REF123"
+
+        assertNull(PaymentParser.parse("", text, 0L))
+    }
+
+    @Test
+    fun missingReferenceReturnsNull() {
+        val text = "You have received ETB 900.00 from X(Y)"
+
+        assertNull(PaymentParser.parse("", text, 0L))
     }
 }

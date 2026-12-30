@@ -34,7 +34,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -56,6 +56,8 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.time.LocalDate
+import java.time.ZoneId
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -96,7 +98,7 @@ private fun MainAppContent(context: Context, settings: SettingsStore, themeMode:
 
     val db = remember { AppDatabase.get(context) }
     val paymentRepo = remember { PaymentRepository(db.paymentDao()) }
-    val sessionRepo = remember { SessionRepository(db.paymentDao(), db.sessionDao()) }
+    val sessionRepo = remember { SessionRepository(db) }
 
     val entries by paymentRepo.observeActive().collectAsState(initial = emptyList())
     val fare by settings.fareAmount.collectAsState(initial = 0)
@@ -111,6 +113,29 @@ private fun MainAppContent(context: Context, settings: SettingsStore, themeMode:
 
     val notificationGranted by rememberNotificationAccess(context)
     val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START) {
+                scope.launch {
+                    val zone = ZoneId.of("Africa/Addis_Ababa")
+                    val cutoff = LocalDate.now(zone)
+                        .atStartOfDay(zone)
+                        .toInstant()
+                        .toEpochMilli()
+
+                    sessionRepo.clearPreviousDays(cutoff)
+                }
+            }
+        }
+
+        lifecycleOwner.lifecycle.addObserver(observer)
+
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     when (val s = screen) {
         Screen.Main -> MainScreen(
@@ -122,7 +147,11 @@ private fun MainAppContent(context: Context, settings: SettingsStore, themeMode:
             notificationGranted = notificationGranted,
             pendingStart = pendingStart,
             onStart = {
-                if (fare == 0) {
+                if (!isNotificationAccessGranted(context)) {
+                    context.startActivity(
+                        Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                    )
+                } else if (fare == 0) {
                     pendingStart = true
                 } else {
                     optimisticCounting = true

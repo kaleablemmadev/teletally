@@ -1,3 +1,4 @@
+// SessionDao.kt
 package com.teletally.telebirrlitenertest
 
 import androidx.room.Dao
@@ -27,4 +28,7 @@ interface SessionDao {
 
     @Query("SELECT COUNT(*) FROM payments WHERE sessionId = :sessionId AND (isFare = 0 OR pending = 1)")
     suspend fun checkCountForSession(sessionId: Long): Int
+
+    @Query("DELETE FROM sessions WHERE startedAt < :cutoff")
+    suspend fun deleteBefore(cutoff: Long)
 }

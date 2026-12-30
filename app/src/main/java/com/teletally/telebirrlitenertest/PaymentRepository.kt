@@ -29,7 +29,7 @@ class PaymentRepository(private val dao: PaymentDao) {
             receivedAt = payment.receivedAt,
             isFare = isFare,
             sessionId = sessionId,
-            passengerCount = n.coerceAtLeast(1),
+            passengerCount = if (isMultiple && n >= 1) n else 0,
             pending = pending
         )
 

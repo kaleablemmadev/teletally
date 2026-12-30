@@ -19,11 +19,16 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import android.content.ComponentName
 
 class TelebirrListenerService : NotificationListenerService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val settings by lazy { SettingsStore(applicationContext) }
+
+    private val processingMutex = Mutex()
     private val repository by lazy {
         PaymentRepository(AppDatabase.get(applicationContext).paymentDao())
     }
@@ -53,7 +58,11 @@ class TelebirrListenerService : NotificationListenerService() {
             }
         }
         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) { activeUtterances++ }
+            override fun onStart(utteranceId: String?) {
+                synchronized(ttsLock) {
+                    activeUtterances++
+                }
+            }
             override fun onDone(utteranceId: String?) { releaseFocusIfDone() }
             override fun onError(utteranceId: String?) { releaseFocusIfDone() }
         })
@@ -74,13 +83,17 @@ class TelebirrListenerService : NotificationListenerService() {
         val title   = extras.getCharSequence("android.title")?.toString().orEmpty()
         val text    = extras.getCharSequence("android.text")?.toString().orEmpty()
         val bigText = extras.getCharSequence("android.bigText")?.toString().orEmpty()
-        val body = text.ifEmpty { bigText }
+        val body = listOf(text, bigText)
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString("\n")
         val now = System.currentTimeMillis()
 
         val fastMatch = isTelebirrSenderFast(title, text, bigText)
 
         scope.launch {
-            val matched = fastMatch || run {
+            processingMutex.withLock {
+                val matched = fastMatch || run {
                 val custom = settings.getTelebirrSenderNameOnce()
                 custom.isNotBlank() && title.trim().equals(custom.trim(), ignoreCase = true)
             }
@@ -131,12 +144,17 @@ class TelebirrListenerService : NotificationListenerService() {
                             ", ${result.passengerCount} passengers" else ""
                         speakText("${payment.amount} birr, ${payment.senderName}$suffix")
                     }
+
                     is RecordResult.Red ->
                         speakText("Check, ${payment.amount} birr, ${payment.senderName}")
+
                     is RecordResult.Pending ->
                         speakText("Received ${payment.amount} from ${payment.senderName}; is it payment for ${result.passengerCount} people?")
-                    RecordResult.Duplicate -> { /* silent */ }
+
+                    RecordResult.Duplicate -> { /* silent */
+                    }
                 }
+            }
             }
         }
     }
@@ -170,9 +188,15 @@ class TelebirrListenerService : NotificationListenerService() {
     }
 
     private fun releaseFocusIfDone() {
-        activeUtterances = (activeUtterances - 1).coerceAtLeast(0)
-        if (activeUtterances == 0) {
-            focusRequest?.let { audioManager?.abandonAudioFocusRequest(it) }
+        val shouldRelease = synchronized(ttsLock) {
+            activeUtterances = (activeUtterances - 1).coerceAtLeast(0)
+            activeUtterances == 0
+        }
+
+        if (shouldRelease) {
+            focusRequest?.let {
+                audioManager?.abandonAudioFocusRequest(it)
+            }
         }
     }
 
@@ -184,13 +208,31 @@ class TelebirrListenerService : NotificationListenerService() {
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
         log("DISCONNECTED")
+
+        requestRebind(
+            ComponentName(this, TelebirrListenerService::class.java)
+        )
     }
 
     override fun onDestroy() {
-        tts?.shutdown()
-        tts = null
-        super.onDestroy()
         scope.cancel()
+
+        synchronized(ttsLock) {
+            ttsReady = false
+            pendingUtterance = null
+            activeUtterances = 0
+
+            tts?.stop()
+            tts?.shutdown()
+            tts = null
+        }
+
+        focusRequest?.let {
+            audioManager?.abandonAudioFocusRequest(it)
+        }
+        focusRequest = null
+
+        super.onDestroy()
     }
 
     private fun log(line: String) {

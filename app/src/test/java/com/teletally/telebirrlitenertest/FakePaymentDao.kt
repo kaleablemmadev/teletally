@@ -66,4 +66,9 @@ class FakePaymentDao : PaymentDao {
         }
         flow.value = store.toList()
     }
+
+    override suspend fun deleteBefore(cutoff: Long) {
+        store.removeAll { it.receivedAt < cutoff }
+        flow.value = store.toList()
+    }
 }

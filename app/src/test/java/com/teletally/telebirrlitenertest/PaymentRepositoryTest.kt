@@ -34,6 +34,28 @@ class PaymentRepositoryTest {
         assertEquals(RecordResult.Green(3), r)
     }
 
+    @Test
+    fun negativeFare_isRed() = runBlocking {
+        val result = repo.record(payment(100), fareAmount = -10)
+        assertTrue(result is RecordResult.Red)
+    }
+
+    @Test
+    fun invalidPayment_storesZeroPassengerCount() = runBlocking {
+        repo.record(payment(15), fareAmount = 10)
+
+        val row = dao.getAll().first()
+        assertEquals(0, row.passengerCount)
+    }
+
+    @Test
+    fun invalidFare_storesZeroPassengerCount() = runBlocking {
+        repo.record(payment(100), fareAmount = 0)
+
+        val row = dao.getAll().first()
+        assertEquals(0, row.passengerCount)
+    }
+
     @Test fun fivePassengers_boundaryGreen() = runBlocking {
         val r = repo.record(payment(50), fareAmount = 10)
         assertEquals(RecordResult.Green(5), r)
